@@ -3,6 +3,7 @@ using HarmonyLib;
 using Verse;
 using RimWorld;
 using System;
+using System.Collections.Generic;
 
 namespace BotsChargeWhenIdle
 {
@@ -30,11 +31,49 @@ namespace BotsChargeWhenIdle
                 }
                 else
                 {
-                    RCellFinder.TryFindNearbyMechSelfShutdownSpot(pawn.Position, pawn, pawn.Map, out var result, allowForbidden: true);
+	                Area_Home home = pawn.Map.areaManager.Home;
+	                bool useHome = home != null && home.TrueCount > 0;
+
+                    if (!RCellFinder.TryFindNearbyMechSelfShutdownSpot(pawn.Position, pawn, pawn.Map, out var result, allowForbidden: true)
+                        || (useHome && !home[result]))
+                    {
+                        // the nearby spot is outside the Home area, so walk back into it before shutting down
+                        if (useHome && TryFindHomeShutdownSpot(pawn, home, out var homeSpot))
+                            result = homeSpot;
+                    }
+
+                    if (!result.IsValid)
+                        return;
+
                     __result = JobMaker.MakeJob(JobDefOf.SelfShutdown, result);
                     __result.expiryInterval = 625;
                 }
             }
+        }
+		
+        private static bool TryFindHomeShutdownSpot(Pawn pawn, Area_Home home, out IntVec3 result)
+        {
+            Map map = pawn.Map;
+            IntVec3 origin = pawn.Position;
+            var candidates = new List<IntVec3>();
+            foreach (IntVec3 c in home.ActiveCells)
+            {
+                if (c.Standable(map) && !c.GetTerrain(map).dangerous && c.GetFirstBuilding(map) == null)
+                    candidates.Add(c);
+            }
+            candidates.Sort((a, b) => a.DistanceToSquared(origin).CompareTo(b.DistanceToSquared(origin)));
+
+            foreach (IntVec3 c in candidates)
+            {
+                if (pawn.CanReserve(c) && pawn.CanReach(c, PathEndMode.OnCell, Danger.Some))
+                {
+                    result = c;
+                    return true;
+                }
+            }
+
+            result = IntVec3.Invalid;
+            return false;
         }
     }
 
